@@ -502,7 +502,7 @@ namespace hip {
     // --- Stream management ---
 
     hip::Stream* NullStream(bool wait = true);
-    Stream* GetNullStream() const { return null_stream_; }
+    Stream* GetNullStream() const { return null_stream_.load(std::memory_order_acquire); }
     /// Register a stream with this device
     void AddStream(Stream* stream);
     /// Unregister a stream from this device
@@ -560,7 +560,7 @@ namespace hip {
     std::unordered_set<hip::Stream*> streamSet_; //!< Active streams on this device
     amd::Context* context_;                    //!< ROCclr context
     int deviceId_;                             //!< Cached device ID (avoids linear scan)
-    Stream* null_stream_ = nullptr;            //!< Default (null/legacy) stream
+    std::atomic<Stream*> null_stream_{nullptr}; //!< Default (null/legacy) stream
     unsigned int flags_;                       //!< Device flags (e.g. hipDeviceScheduleSpin)
     std::vector<int> userEnabledPeers_;        //!< Peer device IDs enabled via hipEnablePeerAccess
     std::atomic<bool> isActive_{false};        //!< True once any work has been submitted

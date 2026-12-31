@@ -19,26 +19,30 @@ namespace hip {
 
 // ================================================================================================
 hip::Stream* Device::NullStream(bool wait) {
-  if (null_stream_ == nullptr) {
+  Stream* stream = null_stream_.load(std::memory_order_acquire);
+  if (stream == nullptr) {
     std::scoped_lock lock(lock_);
-    if (null_stream_ == nullptr) {
-      null_stream_ = new Stream(this, Stream::Priority::Normal, 0, true);
+    stream = null_stream_.load(std::memory_order_relaxed);
+    if (stream == nullptr) {
+      Stream* candidate = new Stream(this, Stream::Priority::Normal, 0, true);
       // Stream creation may fail in ROCclr, in which case vdev is null.
-      if (null_stream_->vdev() == nullptr) {
-        Stream::Destroy(null_stream_);
-        null_stream_ = nullptr;
+      if (candidate->vdev() == nullptr) {
+        Stream::Destroy(candidate);
+      } else {
+        null_stream_.store(candidate, std::memory_order_release);
+        stream = candidate;
       }
     }
   }
-  if (null_stream_ == nullptr) {
+  if (stream == nullptr) {
     LogError("Cannot create new Stream object");
     return nullptr;
   }
   if (wait) {
     // Wait for all active streams before executing commands on the default stream
-    WaitActiveStreams(null_stream_);
+    WaitActiveStreams(stream);
   }
-  return null_stream_;
+  return stream;
 }
 
 // ================================================================================================
@@ -178,9 +182,9 @@ void Device::WaitActiveStreams(hip::Stream* blocking_stream, bool wait_null_stre
   };
 
   if (wait_null_stream) {
-    if (null_stream_) {
-      ClPrint(amd::LOG_DETAIL_DEBUG, amd::LOG_WAIT, "Waiting on nullstream %p", null_stream_);
-      waitForStream(null_stream_);
+    if (Stream* null_stream = null_stream_.load(std::memory_order_acquire)) {
+      ClPrint(amd::LOG_DETAIL_DEBUG, amd::LOG_WAIT, "Waiting on nullstream %p", null_stream);
+      waitForStream(null_stream);
     }
   } else {
     activeQueues = blocking_stream->device().getActiveQueues();
@@ -349,8 +353,8 @@ Device::~Device() {
     default_managed_mem_pool_->release();
   }
 
-  if (null_stream_ != nullptr) {
-    hip::Stream::Destroy(null_stream_);
+  if (Stream* null_stream = null_stream_.exchange(nullptr, std::memory_order_acq_rel)) {
+    hip::Stream::Destroy(null_stream);
   }
 }
 
